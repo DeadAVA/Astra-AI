@@ -94,6 +94,7 @@ Una skill es una carpeta con un `SKILL.md` (nombre, descripción e instrucciones
 ```
 
 - Pídele a Astra *"créame una skill para…"*: te muestra el archivo y lo guarda si lo apruebas.
+- La carpeta [skills/](skills/) trae skills de diseño web (`diseno-web`, `html-semantico`, `css-moderno`, `bootstrap-5`, `react-ui`). Cópialas a `~/.astra/skills/` en tu PC o, en el servidor, a `/var/lib/astra-ai/skills/` (dueño `astra-ai`) para todos sus usuarios.
 - `/skills` las lista; `/<nombre> [detalles]` usa una. El modelo también las carga solo cuando encajan.
 
 ## Memoria a largo plazo
