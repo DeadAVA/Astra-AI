@@ -45,6 +45,15 @@ rm -rf "$app/dist" "$app/node_modules"
 cp -R "$build/dist" "$build/node_modules" "$app/"
 chmod -R a+rX "$app"
 
+# Skills del repositorio: globales para todos los usuarios del servidor.
+# Se actualizan las que trae el repo; las creadas desde Astra no se tocan.
+install -d -o astra-ai -g astra-ai -m 0700 "$app_data/skills"
+for skill in skills/*/; do
+  name=$(basename "$skill")
+  install -d -o astra-ai -g astra-ai -m 0700 "$app_data/skills/$name"
+  install -o astra-ai -g astra-ai -m 0600 "$skill"SKILL.md "$app_data/skills/$name/SKILL.md"
+done
+
 if [[ ! -f $server_config ]]; then
   printf 'ASTRA_SERVER_MODEL=qwen3-coder:30b\nASTRA_LEARNING_USERS=%s\n' "$operator" > "$server_config"
 fi
