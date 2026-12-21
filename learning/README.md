@@ -9,7 +9,7 @@ Cada ejemplo pertenece a un tema:
 | Tema | Respuesta | Cómo se valida |
 | --- | --- | --- |
 | Diseño web (HTML) | Documento HTML estático | Chromium sin red: capturas a 1440 y 390 px |
-| Backend Python | `<razonamiento>`, `<archivo ruta>` y `<prueba ruta>` (pytest) | Pruebas en un sandbox sin red. Disponibles: FastAPI, Pydantic, httpx, Flask, SQLAlchemy |
+| Backend Python | `<razonamiento>`, `<archivo ruta>` y `<prueba ruta>` (pytest) | Pruebas en un sandbox sin red. Disponibles: FastAPI (con formularios y subida de archivos), Pydantic (con EmailStr), httpx, Flask, SQLAlchemy |
 | Backend Node.js | Igual, con `*.test.mjs` (node:test) | Sandbox con Express, supertest, zod y node:sqlite |
 | Bases de datos (SQL) | Archivos `.sql` y pruebas pytest con sqlite3 | Sandbox: las pruebas cargan los `.sql` y comprueban resultados |
 

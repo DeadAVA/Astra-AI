@@ -46,8 +46,10 @@ Si necesitas tokens, contraseñas o claves en el código o las pruebas, usa valo
 como "token-de-prueba" o "clave-fake-123"; nunca algo que parezca una credencial real."""
 
 RULES = {
-    "python": """Python 3.12. Solo puedes usar la biblioteca estándar y estos paquetes: fastapi, pydantic,
-httpx, flask, sqlalchemy y pytest. Las pruebas usan pytest (archivos test_*.py). Para APIs usa
+    "python": """Python 3.12. Solo puedes usar la biblioteca estándar y estos paquetes: fastapi, pydantic
+(con EmailStr), python-multipart (formularios y UploadFile), httpx, flask, sqlalchemy y pytest. No uses
+jose, jwt, passlib ni bcrypt: no están instalados. En autenticación usa claves evidentemente falsas
+(SECRET_KEY = "clave-de-prueba"), no copies las claves de ejemplo de la documentación. Las pruebas usan pytest (archivos test_*.py). Para APIs usa
 fastapi.testclient.TestClient o el cliente de pruebas de Flask. Para datos usa sqlite3 o SQLAlchemy con
 SQLite en memoria.
 Errores frecuentes que debes evitar: con SQLAlchemy y SQLite en memoria usa
