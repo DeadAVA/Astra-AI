@@ -116,7 +116,7 @@ def unload_ollama():
 
 
 def generate(prompt: str, provider: str, system: str = SYSTEM, max_tokens: int = 1400,
-             num_ctx: int = 8192, html: bool = True, history: list | None = None) -> str:
+             num_ctx: int | None = None, html: bool = True, history: list | None = None) -> str:
     """``history``: turnos previos (respuesta anterior y el error) para que el modelo corrija."""
     check_text(prompt)
     if provider not in ("ollama", "claude") or provider not in providers():
@@ -133,7 +133,8 @@ def generate(prompt: str, provider: str, system: str = SYSTEM, max_tokens: int =
         data = _post(url + "/api/chat", {
             "model": model, "stream": False, "keep_alive": 0,
             "messages": [{"role": "system", "content": system}, *messages],
-            "options": {"num_ctx": num_ctx, "num_predict": max_tokens},
+            # El mismo contexto que el chat de Astra: si cambia, Ollama recarga todo el modelo.
+            "options": {"num_ctx": num_ctx or int(os.getenv("ASTRA_OLLAMA_NUM_CTX", "24576")), "num_predict": max_tokens},
         })
         answer = data["message"].get("content") if isinstance(data.get("message"), dict) else None
     else:

@@ -221,7 +221,7 @@ class Pipeline:
             if domain != "html":
                 context, sources = self._context(prompt) if provider == "ollama" else ("", [])
                 options = dict(system=tasks.generator_system(domain, context), max_tokens=3500,
-                               num_ctx=12288, html=False)
+                               html=False)
             if provider == "ollama":
                 with self.gpu:
                     trainer.release()

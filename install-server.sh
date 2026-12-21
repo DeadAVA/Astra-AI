@@ -59,6 +59,18 @@ if [[ ! -f $server_config ]]; then
 fi
 chmod 600 "$server_config"
 
+# Contexto del chat: 8192 (valor inicial) se llena con una página web y unas pocas lecturas, y el modelo
+# pierde el hilo. 24576 cabe entero en 2x12 GB con qwen3-coder:30b.
+config_json=$app_data/config.json
+if [[ -f $config_json ]]; then
+  runuser -u astra-ai -- node -e '
+    const fs = require("fs"); const f = process.argv[1]; const c = JSON.parse(fs.readFileSync(f, "utf8"));
+    if (!c.numCtx || c.numCtx === 8192) { c.numCtx = 24576; fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n"); }
+  ' "$config_json"
+else
+  runuser -u astra-ai -- sh -c 'umask 077; printf "{\n  \"numCtx\": 24576\n}\n" > "$1"' sh "$config_json"
+fi
+
 install -m 0644 systemd/astra-ai.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable astra-ai.service

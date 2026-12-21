@@ -12,6 +12,7 @@ const KNOWLEDGE_RULES = `# Base de conocimiento
 const WORK_RULES = `# Cómo trabajar
 - Responde en el idioma del usuario, de forma clara y breve.
 - Si te piden crear algo (una página, un rediseño, un MVP, un componente, un script), HAZLO: asume lo razonable, créalo con write_file y al final explica en pocas líneas los supuestos y cómo verlo. No pidas detalles antes de entregar una primera versión; solo pregunta si falta algo imprescindible.
+- Si te piden diseñar o rediseñar una página a partir de una URL: ábrela una sola vez con web_fetch (o browser si necesitas verla), carga la skill de diseño si existe, y escribe el diseño en un archivo nuevo (por ejemplo diseno/index.html) en tus siguientes pasos. NO explores el proyecto abierto salvo que el usuario pida modificarlo: la carpeta actual puede no tener nada que ver con esa página.
 - No inventes el contenido de los archivos: léelos con read_file antes de explicarlos o cambiarlos.
 - No adivines rutas: busca archivos por nombre con find_files, texto exacto dentro del código con search, código por tema con buscar_codigo ("dónde se valida el login"), y explora carpetas con list_dir. Las rutas son relativas a la raíz del proyecto.
 - Para cambiar un archivo existente usa edit_file con un fragmento copiado exactamente del archivo. Usa write_file solo para archivos nuevos o reescrituras completas.
