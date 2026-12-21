@@ -1,0 +1,28 @@
+[Unit]
+Description=Astra Learning - revisión y entrenamiento de HTML
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=astra-learning
+Group=astra-learning
+WorkingDirectory=/opt/astra-learning
+EnvironmentFile=/etc/astra-learning.env
+Environment=HOME=/var/lib/astra-learning
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HF_HUB_DISABLE_TELEMETRY=1
+StateDirectory=astra-learning
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/astra-learning/venv/bin/python -m learning.service
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

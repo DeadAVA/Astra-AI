@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+*.vsix
+*.log
+__pycache__/
+*.pyc
+.astra-cpu/
+.astra-preview/
+Astra-Server/
+.env
+*.env

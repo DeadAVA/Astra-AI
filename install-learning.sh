@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Instala los dos servicios locales de Astra AI en un host Linux con systemd.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+if [[ $EUID != 0 || $# != 1 || ! $1 =~ ^[a-z0-9][a-z0-9_.-]{0,31}$ ]]; then
+  echo "Uso: sudo bash install-learning.sh usuario_de_astra" >&2
+  exit 1
+fi
+operator=$1
+app=/opt/astra-ai
+app_data=/var/lib/astra-ai
+dest=/opt/astra-learning
+data=/var/lib/astra-learning
+config=/etc/astra-learning.env
+server_config=/etc/astra-ai.env
+for command in node npm python3 nvidia-smi curl runuser systemctl; do
+  command -v "$command" >/dev/null || { echo "Falta $command." >&2; exit 1; }
+done
+node -e 'const [major,minor]=process.versions.node.split(".").map(Number); if (major<22 || (major===22 && minor<13)) throw Error("Necesitas Node.js 22.13 o posterior")'
+python3 -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12), "Usa Python 3.11 o 3.12"'
+nvidia-smi --query-gpu=name,memory.total --format=csv
+for account in astra-ai astra-learning; do
+  if ! id "$account" &>/dev/null; then
+    useradd --system --user-group --home-dir "/var/lib/$account" --shell /usr/sbin/nologin "$account"
+  fi
+  install -d -o "$account" -g "$account" -m 0700 "/var/lib/$account"
+done
+for group in video render; do
+  if getent group "$group" >/dev/null; then usermod -aG "$group" astra-learning; fi
+done
+
+# Construir con una cuenta sin privilegios. Los datos del agente se conservan aparte.
+build=$(mktemp -d /opt/astra-build.XXXXXXXX)
+trap 'rm -rf -- "$build"' EXIT
+install -m 0644 package.json package-lock.json tsconfig.json "$build/"
+cp -R src "$build/"
+chown -R astra-ai:astra-ai "$build"
+(
+  cd "$build"
+  runuser -u astra-ai -- npm ci --include=dev --ignore-scripts --no-audit --no-fund
+  runuser -u astra-ai -- npm run build
+  runuser -u astra-ai -- npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+)
+
+install -d -m 0755 "$dest/learning"
+python3 -m venv "$dest/venv"
+py="$dest/venv/bin/python"
+"$py" -m pip install -r learning/requirements.txt
+"$py" -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu126
+"$py" -m pip install -r learning/requirements-gpu.txt
+"$py" -m playwright install-deps chromium
+runuser -u astra-learning -- env HOME="$data" "$py" -m playwright install --only-shell chromium
+runuser -u astra-learning -- env HOME="$data" "$py" - <<'PY'
+from playwright.sync_api import sync_playwright
+import torch
+with sync_playwright() as pw:
+    pw.chromium.launch(chromium_sandbox=True).close()
+if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+    raise SystemExit("Comprueba el controlador NVIDIA y el acceso del usuario astra-learning a CUDA.")
+PY
+
+# No imprimir las claves. Las reinstalaciones conservan la configuración previa.
+python3 - "$server_config" "$config" "$operator" <<'PY'
+import os, re, secrets, sys
+from pathlib import Path
+os.umask(0o077)
+server, config = map(Path, sys.argv[1:3])
+
+def setting(path, name):
+    if not path.exists():
+        return None
+    match = re.search(r"^" + name + r"=(.*)$", path.read_text(), re.M)
+    return match[1].strip() if match else None
+
+token = setting(config, "ASTRA_LEARNING_TOKEN") or setting(server, "ASTRA_LEARNING_TOKEN") or secrets.token_hex(32)
+if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+    raise SystemExit("Formato inválido de ASTRA_LEARNING_TOKEN.")
+for path in (server, config):
+    if setting(path, "ASTRA_LEARNING_TOKEN") not in (None, token):
+        raise SystemExit("Los secretos existentes difieren. Corrígelos antes de instalar.")
+users = setting(server, "ASTRA_LEARNING_USERS")
+if users is not None and sys.argv[3] not in [item.strip() for item in users.split(",")]:
+    raise SystemExit("Añade el operador a ASTRA_LEARNING_USERS en /etc/astra-ai.env antes de reinstalar.")
+if not server.exists():
+    server.write_text("ASTRA_SERVER_MODEL=qwen3-coder:30b\n")
+if not config.exists():
+    config.write_text("""ASTRA_LEARNING_DIR=/var/lib/astra-learning/data
+ASTRA_AUTO_TRAIN=1
+ASTRA_MIN_TRAIN=12
+ASTRA_MIN_EVAL=3
+ASTRA_TRAIN_TOKENS=1536
+CUDA_VISIBLE_DEVICES=0
+ASTRA_OLLAMA_MODEL=qwen3-coder:30b
+ASTRA_ALLOW_CLAUDE_TRAINING=0
+""")
+for path in (server, config):
+    path.chmod(0o600)
+    if not setting(path, "ASTRA_LEARNING_TOKEN"):
+        with path.open("a") as f:
+            f.write("\nASTRA_LEARNING_TOKEN=" + token + "\n")
+if users is None:
+    with server.open("a") as f:
+        f.write("ASTRA_LEARNING_USERS=" + sys.argv[3] + "\n")
+PY
+install -d -m 0755 "$app/learning/web"
+install -m 0644 learning/web/* "$app/learning/web/"
+install -m 0644 package.json "$app/"
+cp -R "$build/dist" "$build/node_modules" "$app/"
+install -m 0644 learning/*.py "$dest/learning/"
+install -m 0644 systemd/astra-{ai,learning}.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable astra-ai.service astra-learning.service
+systemctl restart astra-learning.service astra-ai.service
+for endpoint in 7861/api/version 7860/api/health; do
+  if ! curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:$endpoint" >/dev/null; then
+    echo "Comprueba Ollama y consulta journalctl -u astra-ai -u astra-learning." >&2
+    exit 1
+  fi
+done
+
+cd "$app"
+astra_user() {
+  runuser -u astra-ai -- env ASTRA_HOME="$app_data" node dist/cli.js usuario "$@"
+}
+if ! astra_user lista | awk -v user="$operator" '$1==user {found=1} END {exit !found}'; then
+  astra_user crear "$operator"
+fi
+echo "Abre http://127.0.0.1:7860/aprendizaje con la clave de Astra de $operator."

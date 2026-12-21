@@ -1,0 +1,26 @@
+[Unit]
+Description=Astra AI - asistente y aprendizaje
+After=network-online.target ollama.service astra-learning.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=astra-ai
+Group=astra-ai
+WorkingDirectory=/opt/astra-ai
+Environment=ASTRA_HOME=/var/lib/astra-ai
+Environment=ASTRA_SERVER_MODEL=qwen3-coder:30b
+EnvironmentFile=/etc/astra-ai.env
+StateDirectory=astra-ai
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/env node /opt/astra-ai/dist/cli.js servidor --host 127.0.0.1 --puerto 7860 -m ${ASTRA_SERVER_MODEL}
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

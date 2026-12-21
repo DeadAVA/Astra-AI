@@ -1,0 +1,110 @@
+{
+  "name": "astra",
+  "displayName": "Astra",
+  "description": "Asistente de programaciÃ³n privado: se conecta a tu servidor Astra (Ollama).",
+  "version": "0.9.0",
+  "publisher": "astra-privado",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:astra.tab"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "astra.open",
+        "title": "Abrir Astra en una pestaña",
+        "category": "Astra",
+        "icon": "media/astra.svg"
+      },
+      {
+        "command": "astra.newChat",
+        "title": "Nueva conversación",
+        "category": "Astra"
+      },
+      {
+        "command": "astra.setKey",
+        "title": "Configurar clave del servidor",
+        "category": "Astra"
+      },
+      {
+        "command": "astra.askSelection",
+        "title": "Preguntar a Astra sobre la selección",
+        "category": "Astra"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "astra.open",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "astra.askSelection",
+          "group": "navigation@100",
+          "when": "editorHasSelection"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Astra",
+      "properties": {
+        "astra.server": {
+          "type": "string",
+          "default": "http://127.0.0.1:7860",
+          "description": "DirecciÃ³n del servidor Astra, por ejemplo https://ia.astra.us.kg"
+        },
+        "astra.model": {
+          "type": "string",
+          "default": "",
+          "description": "Modelo a usar (vacÃ­o = el predeterminado del servidor)."
+        },
+        "astra.effort": {
+          "type": "string",
+          "enum": [
+            "bajo",
+            "medio",
+            "alto",
+            "max"
+          ],
+          "default": "medio",
+          "description": "Esfuerzo inicial: cuÃ¡nto razona y verifica."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "astra.open",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a"
+      },
+      {
+        "command": "astra.askSelection",
+        "key": "ctrl+alt+s",
+        "when": "editorHasSelection"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.js",
+    "check": "tsc --noEmit -p .",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o astra.vsix"
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

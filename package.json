@@ -1,0 +1,29 @@
+{
+  "name": "astra",
+  "version": "0.9.0",
+  "description": "Asistente de programación local para la terminal: Ollama, historial y memoria por usuario y proyecto.",
+  "type": "module",
+  "bin": {
+    "astra": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0"
+  }
+}

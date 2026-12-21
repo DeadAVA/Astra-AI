@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<style>
+  body { font-family: system-ui, sans-serif; width: 260px; margin: 0; padding: 14px; background: #1e1e1e; color: #ddd; font-size: 13px; }
+  h1 { font-size: 15px; margin: 0 0 10px; color: #c678dd; }
+  .state { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #888; }
+  .on .dot { background: #4caf50; }
+  p { color: #999; margin: 6px 0 12px; line-height: 1.45; }
+  button { background: #c678dd; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+</style>
+</head>
+<body>
+  <h1>✦ Astra</h1>
+  <div id="state" class="state"><span class="dot"></span><span id="label">Comprobando…</span></div>
+  <p id="help"></p>
+  <button id="retry">Reconectar</button>
+  <script src="popup.js"></script>
+</body>
+</html>
