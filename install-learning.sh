@@ -14,11 +14,16 @@ dest=/opt/astra-learning
 data=/var/lib/astra-learning
 config=/etc/astra-learning.env
 server_config=/etc/astra-ai.env
-for command in node npm python3 nvidia-smi curl runuser systemctl; do
+# Opcional: ASTRA_PYTHON=/ruta/python3.12 si el sistema no trae Python 3.11/3.12,
+# y ASTRA_HF_HOME=/ruta para guardar los modelos de Hugging Face en otro disco.
+py_base=${ASTRA_PYTHON:-python3}
+hf_home=${ASTRA_HF_HOME:-}
+export PIP_NO_CACHE_DIR=1
+for command in node npm "$py_base" nvidia-smi curl runuser systemctl; do
   command -v "$command" >/dev/null || { echo "Falta $command." >&2; exit 1; }
 done
 node -e 'const [major,minor]=process.versions.node.split(".").map(Number); if (major<22 || (major===22 && minor<13)) throw Error("Necesitas Node.js 22.13 o posterior")'
-python3 -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12), "Usa Python 3.11 o 3.12"'
+"$py_base" -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12), "Usa Python 3.11 o 3.12 (puedes indicarlo con ASTRA_PYTHON=...)"'
 nvidia-smi --query-gpu=name,memory.total --format=csv
 for account in astra-ai astra-learning; do
   if ! id "$account" &>/dev/null; then
@@ -44,13 +49,28 @@ chown -R astra-ai:astra-ai "$build"
 )
 
 install -d -m 0755 "$dest/learning"
-python3 -m venv "$dest/venv"
+"$py_base" -m venv "$dest/venv"
 py="$dest/venv/bin/python"
 "$py" -m pip install -r learning/requirements.txt
 "$py" -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu126
 "$py" -m pip install -r learning/requirements-gpu.txt
 "$py" -m playwright install-deps chromium
 runuser -u astra-learning -- env HOME="$data" "$py" -m playwright install --only-shell chromium
+
+# Ubuntu 23.10+ bloquea los user namespaces sin privilegios con AppArmor y
+# Chromium no puede crear su sandbox. Se permite sólo a este binario.
+if [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+  cat > /etc/apparmor.d/astra-learning-chromium <<APPARMOR
+abi <abi/4.0>,
+include <tunables/global>
+
+profile astra-learning-chromium $data/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+  userns,
+  include if exists <local/astra-learning-chromium>
+}
+APPARMOR
+  apparmor_parser -r /etc/apparmor.d/astra-learning-chromium
+fi
 runuser -u astra-learning -- env HOME="$data" "$py" - <<'PY'
 from playwright.sync_api import sync_playwright
 import torch
@@ -109,6 +129,24 @@ install -m 0644 package.json "$app/"
 cp -R "$build/dist" "$build/node_modules" "$app/"
 install -m 0644 learning/*.py "$dest/learning/"
 install -m 0644 systemd/astra-{ai,learning}.service /etc/systemd/system/
+dropin=/etc/systemd/system/astra-learning.service.d/almacenamiento.conf
+if [[ -n $hf_home || $py_base == /* ]]; then
+  install -d -m 0755 "$(dirname "$dropin")"
+  {
+    echo "[Unit]"
+    [[ $py_base == /* ]] && echo "RequiresMountsFor=$(dirname "$(dirname "$py_base")")"
+    [[ -n $hf_home ]] && echo "RequiresMountsFor=$hf_home"
+    echo
+    echo "[Service]"
+    if [[ -n $hf_home ]]; then
+      install -d -o astra-learning -g astra-learning -m 0700 "$hf_home"
+      echo "ReadWritePaths=$hf_home"
+      echo "Environment=HF_HOME=$hf_home"
+    fi
+  } > "$dropin"
+else
+  rm -f "$dropin"
+fi
 systemctl daemon-reload
 systemctl enable astra-ai.service astra-learning.service
 systemctl restart astra-learning.service astra-ai.service
