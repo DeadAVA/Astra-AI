@@ -4,7 +4,9 @@ import re
 
 from . import trainer, InputError
 
-NAME = "astra-html:latest"
+NAME = "astra-local:latest"
+# Nombres anteriores, aceptados por compatibilidad.
+ALIASES = (NAME, "astra-local", "astra-html:latest", "astra-html")
 
 
 def message(text, tools):
@@ -34,8 +36,8 @@ def respond(path, body, adapter):
         return {"version": "astra-learning/1"}
     if path == "/api/tags":
         return {"models": [{"name": NAME, "size": 0}] if adapter else []}
-    if not adapter or body.get("model") not in (NAME, "astra-html"):
-        raise InputError("Activa una versión de astra-html desde Aprendizaje.")
+    if not adapter or body.get("model") not in ALIASES:
+        raise InputError("Activa una versión de astra-local desde Aprendizaje.")
     if path == "/api/show":
         return {"capabilities": ["completion", "tools"]}
     messages = body.get("messages")

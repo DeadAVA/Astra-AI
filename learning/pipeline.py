@@ -11,7 +11,8 @@ import sqlite3
 import threading
 import unicodedata
 
-from . import examples, trainer, InputError
+from . import examples, tasks, trainer, InputError
+from .knowledge import Knowledge, context_block
 
 
 def now():
@@ -60,10 +61,14 @@ class Pipeline:
                 CREATE TABLE IF NOT EXISTS versions (active TEXT, previous TEXT);
                 INSERT INTO versions SELECT NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM versions);
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(examples)")}
+            if "domain" not in columns:
+                db.execute("ALTER TABLE examples ADD COLUMN domain TEXT NOT NULL DEFAULT 'html'")
             # Never repeat a possibly paid call or a partially completed training job.
             for table in ("examples", "runs"):
                 db.execute(f"UPDATE {table} SET status='failed',error=? WHERE status='running'",
                            ("El servicio se reinició durante el trabajo. Revisa antes de reintentar.",))
+        self.knowledge = Knowledge(self.root)
 
     @contextmanager
     def transaction(self):
@@ -75,7 +80,7 @@ class Pipeline:
     def status(self):
         with self.transaction() as db:
             items = [dict(row) for row in db.execute("""
-                SELECT id,created,prompt,provider,model,split,status,checks,error
+                SELECT id,created,prompt,provider,model,split,status,checks,error,domain
                 FROM examples ORDER BY rowid DESC""")]
             for item in items:
                 if item["checks"]:
@@ -87,25 +92,27 @@ class Pipeline:
                 if run["metrics"]:
                     run["metrics"] = json.loads(run["metrics"])
             return dict(examples=items, runs=runs, providers=examples.providers(),
+                        domains={k: v["label"] for k, v in tasks.DOMAINS.items()},
                         minTrain=self.min_train, minEval=self.min_eval, autoTrain=self.auto,
                         baseModel=trainer.MODEL, **dict(selection(db)))
 
     def enqueue(self, body):
         provider = body.get("provider")
         split = body.get("split")
-        models = {**examples.providers(), "manual": "HTML propio"}
+        domain = tasks.check_domain(body.get("domain", "html"))
+        models = {**examples.providers(), "manual": "Código propio" if domain != "html" else "HTML propio"}
         if not isinstance(provider, str) or provider not in models or split not in ("train", "eval"):
             raise InputError("Revisa el origen y el uso del ejemplo.")
         if provider == "claude" and body.get("confirmCloud") is not True:
             raise InputError("Confirma el envío a Claude antes de generar.")
         answer = body.get("answer")
         if provider == "manual":
-            examples.check_text(answer)
+            examples.check_text(answer, allow_placeholders=domain != "html")
             answer = answer.strip()
             if len(answer) > 65536:
-                raise InputError("El HTML supera 65 536 caracteres.")
+                raise InputError("El ejemplo supera 65 536 caracteres.")
         elif answer is not None:
-            raise InputError("Para enviar código selecciona HTML propio.")
+            raise InputError("Para enviar tu propio código selecciona el origen manual.")
         prompts = body.get("prompts", [body.get("prompt")])
         if not isinstance(prompts, list) or not 1 <= len(prompts) <= (1 if answer else 20):
             raise InputError("Agrega de 1 a 20 instrucciones, o un único ejemplo manual.")
@@ -125,9 +132,9 @@ class Pipeline:
                     raise InputError("Instrucción repetida. Separa tareas distintas para evaluar.")
                 item_id = secrets.token_hex(8)
                 db.execute("""INSERT INTO examples
-                    (id,created,prompt,prompt_hash,answer,provider,model,split,status)
-                    VALUES (?,?,?,?,?,?,?,?,'queued')""",
-                           (item_id, now(), prompt, key, answer, provider, models[provider], split))
+                    (id,created,prompt,prompt_hash,answer,provider,model,split,status,domain)
+                    VALUES (?,?,?,?,?,?,?,?,'queued',?)""",
+                           (item_id, now(), prompt, key, answer, provider, models[provider], split, domain))
                 ids.append(item_id)
         return ids
 
@@ -194,25 +201,59 @@ class Pipeline:
                 trainer.check_adapter(self.adapter(target))
             db.execute("UPDATE versions SET active=?,previous=?", (target, backup))
 
+    def _context(self, prompt):
+        """Documentación relacionada para el generador. Nunca incluye conocimiento aportado por Claude."""
+        try:
+            found = self.knowledge.search(prompt, k=3, exclude_origins=("claude",))
+        except InputError:
+            return "", []
+        return context_block(found), sorted({item["name"] for item in found})
+
     def _example(self, row):
-        key, prompt = row["id"], row["prompt"]
+        key, prompt, domain = row["id"], row["prompt"], row["domain"]
         answer = row["answer"]
+        sources = []
         if not answer:
             provider = row["provider"]
             if examples.providers().get(provider) != row["model"]:
                 raise InputError("Cambió el proveedor o el modelo. Vuelve a enviar el ejemplo.")
+            options = {}
+            if domain != "html":
+                context, sources = self._context(prompt) if provider == "ollama" else ("", [])
+                options = dict(system=tasks.generator_system(domain, context), max_tokens=3500,
+                               num_ctx=12288, html=False)
             if provider == "ollama":
                 with self.gpu:
                     trainer.release()
-                    answer = examples.generate(prompt, provider)
+                    answer = examples.generate(prompt, provider, **options)
             else:
-                answer = examples.generate(prompt, provider)
+                answer = examples.generate(prompt, provider, **options)
+        if domain != "html":
+            attempts = int(os.getenv("ASTRA_REPAIR_ATTEMPTS", "2")) if not row["answer"] else 0
+            for attempt in range(attempts + 1):
+                try:
+                    checks, answer = tasks.validate(domain, answer)
+                    break
+                except InputError as exc:
+                    if attempt == attempts:
+                        raise
+                    # Una oportunidad de corregir con la salida real de las pruebas.
+                    history = [{"role": "assistant", "content": answer},
+                               {"role": "user", "content": tasks.REPAIR.format(error=str(exc)[-3000:])}]
+                    if provider == "ollama":
+                        with self.gpu:
+                            answer = examples.generate(prompt, provider, history=history, **options)
+                    else:
+                        answer = examples.generate(prompt, provider, history=history, **options)
+            checks["context"] = sources
+            checks["repairs"] = attempt
         checksum = digest(answer)
         with self.transaction() as db:
             if db.execute("""SELECT 1 FROM examples WHERE answer_hash=?
                 AND (status!='rejected' OR split!=?)""", (checksum, row["split"])).fetchone():
-                raise InputError("El HTML ya existe en el conjunto de datos.")
-        checks = examples.validate(prompt, answer, self.root / "previews" / key)
+                raise InputError("Esa respuesta ya existe en el conjunto de datos.")
+        if domain == "html":
+            checks = examples.validate(prompt, answer, self.root / "previews" / key)
         with self.transaction() as db:
             db.execute("""UPDATE examples SET answer=?,answer_hash=?,checks=?,status='pending'
                        WHERE id=?""", (answer, checksum, json.dumps(checks), key))
@@ -227,8 +268,12 @@ class Pipeline:
 
         with self.transaction() as db:
             data = {item["id"]: dict(item) for item in db.execute(
-                "SELECT id,prompt,answer FROM examples WHERE status='approved'")}
+                "SELECT id,prompt,answer,domain,checks FROM examples WHERE status='approved'")}
+        for item in data.values():
+            item["system"] = tasks.TRAIN_SYSTEM[item["domain"]]
         output = self.adapter(key)
+        report("Liberando la GPU")
+        examples.unload_ollama()
         with self.gpu:
             metrics = trainer.train([data[k] for k in snapshot["train"]],
                                     [data[k] for k in snapshot["eval"]],
@@ -243,26 +288,59 @@ class Pipeline:
         status = "ready" if candidate < min(losses) else "worse"
         error = None
         if status == "ready":
-            report("Probando el adaptador en una tarea reservada")
-            reference = data[snapshot["eval"][0]]
+            status, error = self._try_candidate(key, output, [data[k] for k in snapshot["eval"]],
+                                                metrics, report)
+        with self.transaction() as db:
+            db.execute("""UPDATE runs SET status=?,stage='Evaluado',metrics=?,error=? WHERE id=?""",
+                       (status, json.dumps(metrics, allow_nan=False), error, key))
+
+    def _try_candidate(self, key, output, references, metrics, report):
+        """Pone a prueba el candidato con una tarea reservada de cada tema (máximo tres)."""
+        chosen, seen = [], set()
+        for item in references:
+            if item["domain"] not in seen:
+                seen.add(item["domain"])
+                chosen.append(item)
+        chosen = chosen[:3]
+        results = []
+        for number, reference in enumerate(chosen, 1):
+            report(f"Probando el adaptador en tareas reservadas · {number}/{len(chosen)}")
+            domain = reference["domain"]
+            result = {"id": reference["id"], "domain": domain, "passed": False}
             try:
                 with self.gpu:
                     try:
                         answer = trainer.generate(output, [
-                            {"role": "system", "content": examples.SYSTEM},
+                            {"role": "system", "content": tasks.TRAIN_SYSTEM[domain]},
                             {"role": "user", "content": reference["prompt"]},
-                        ], [], 2048)
+                        ], [], 3072 if domain != "html" else 2048)
                     finally:
                         trainer.release()
-                examples.validate(reference["prompt"], examples.strip_fences(answer),
-                                  self.root / "previews" / key)
-                metrics["preview"] = reference["id"]
+                if domain == "html":
+                    examples.validate(reference["prompt"], examples.strip_fences(answer),
+                                      self.root / "previews" / key)
+                    metrics["preview"] = reference["id"]
+                    result["passed"] = True
+                else:
+                    # Primero con las pruebas aprobadas de la referencia; si el candidato
+                    # nombró distinto sus archivos, con sus propias pruebas.
+                    _, _, reference_tests = tasks.parse(reference["answer"])
+                    _, files, _ = tasks.parse(answer)
+                    expected = {p for p in json.loads(reference["checks"] or "{}").get("files", [])}
+                    if expected and expected.issubset({p for p, _ in files}):
+                        checks, _ = tasks.validate(domain, answer, tests_override=reference_tests)
+                        result["mode"] = "pruebas de la referencia"
+                    else:
+                        checks, _ = tasks.validate(domain, answer)
+                        result["mode"] = "pruebas propias"
+                    result.update(passed=True, tests=checks["passed"])
             except InputError as exc:
-                error = f"El HTML del candidato no pasó la revisión. {exc}"
-                status = "failed"
-        with self.transaction() as db:
-            db.execute("""UPDATE runs SET status=?,stage='Evaluado',metrics=?,error=? WHERE id=?""",
-                       (status, json.dumps(metrics, allow_nan=False), error, key))
+                result["error"] = str(exc)[-400:]
+            results.append(result)
+        metrics["checks"] = results
+        if results and not any(r["passed"] for r in results):
+            return "failed", "El candidato no superó ninguna tarea reservada (HTML o pruebas)."
+        return "ready", None
 
     def process_one(self):
         with self.transaction() as db:
@@ -272,7 +350,13 @@ class Pipeline:
                     db.execute(f"UPDATE {table} SET status='running' WHERE id=?", (row["id"],))
                     break
             else:
-                return False
+                job = self.knowledge.next_job()
+                if not job:
+                    return False
+                table, row = "sources", None
+        if table == "sources":
+            self.knowledge.index(job)
+            return True
         try:
             if table == "runs":
                 self._train(row)
@@ -282,7 +366,7 @@ class Pipeline:
             # Nunca devolver trazas, respuestas de proveedores o valores de entorno.
             message = "No se pudo completar el trabajo. Revisa el servicio y sus dependencias."
             if isinstance(exc, InputError):
-                message = str(exc)[:240]
+                message = str(exc)[:2000]
             elif "out of memory" in str(exc).lower():
                 message = "Memoria insuficiente. Libera la GPU o reduce ASTRA_TRAIN_TOKENS."
             print(f"Trabajo {row['id']} fallido ({type(exc).__name__})", flush=True)

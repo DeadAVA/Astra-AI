@@ -73,6 +73,8 @@ def _encode(tokenizer, row, limit):
         if not text.strip() or any(token in text for token in tokenizer.all_special_tokens):
             raise InputError(f"El ejemplo {key} está vacío o contiene tokens de control.")
     messages = [{"role": "user", "content": question}]
+    if row.get("system"):
+        messages.insert(0, {"role": "system", "content": row["system"]})
     prefix = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
     # Tokenize the continuation separately so BPE cannot merge the boundary with
     # the assistant header. Keep EOS supervised, including for single-token answers.
@@ -128,8 +130,8 @@ def train(train_rows, eval_rows, output_dir: Path, active_dir: Path | None,
     if active_dir is not None:
         check_adapter(active_dir)
     limit = int(os.environ.get("ASTRA_TRAIN_TOKENS", "1536"))
-    if not 256 <= limit <= 2048:
-        raise InputError("ASTRA_TRAIN_TOKENS debe estar entre 256 y 2048.")
+    if not 256 <= limit <= 4096:
+        raise InputError("ASTRA_TRAIN_TOKENS debe estar entre 256 y 4096.")
     release()
     try:
         return _run(train_rows, eval_rows, output_dir, active_dir, limit, report)

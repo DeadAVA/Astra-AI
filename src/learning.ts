@@ -30,8 +30,10 @@ const STATIC: Record<string, [file: string, type: string]> = {
   '/aprendizaje/learning.js': ['learning.js', 'text/javascript; charset=utf-8'],
 };
 
-const GET_ROUTE = /^(?:\/examples\/[a-f0-9]{16}(?:\/(?:mobile|desktop)\.png)?)?$/;
-const POST_ROUTE = /^\/(?:examples(?:\/[a-f0-9]{16}\/review)?|train|rollback|runs\/[a-f0-9]{16}\/promote)$/;
+const GET_ROUTE = /^(?:\/examples\/[a-f0-9]{16}(?:\/(?:mobile|desktop)\.png)?|\/knowledge)?$/;
+// /knowledge/notes no se expone al navegador: ahí Astra marca el origen (por ejemplo, "claude").
+const POST_ROUTE =
+  /^\/(?:examples(?:\/[a-f0-9]{16}\/review)?|train|rollback|runs\/[a-f0-9]{16}\/promote|knowledge\/(?:sources(?:\/[a-f0-9]{16}\/(?:refresh|delete))?|search))$/;
 const PROVIDERS = new Set(['manual', 'ollama', 'claude']);
 
 const SECURITY_HEADERS = {

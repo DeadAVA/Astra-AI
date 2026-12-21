@@ -19,12 +19,14 @@ server_config=/etc/astra-ai.env
 py_base=${ASTRA_PYTHON:-python3}
 hf_home=${ASTRA_HF_HOME:-}
 export PIP_NO_CACHE_DIR=1
-for command in node npm "$py_base" nvidia-smi curl runuser systemctl; do
+for command in node npm git "$py_base" nvidia-smi curl runuser systemctl; do
   command -v "$command" >/dev/null || { echo "Falta $command." >&2; exit 1; }
 done
 node -e 'const [major,minor]=process.versions.node.split(".").map(Number); if (major<22 || (major===22 && minor<13)) throw Error("Necesitas Node.js 22.13 o posterior")'
 "$py_base" -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 12), "Usa Python 3.11 o 3.12 (puedes indicarlo con ASTRA_PYTHON=...)"'
 nvidia-smi --query-gpu=name,memory.total --format=csv
+# Sandbox de las pruebas de código (sin red ni acceso a los datos).
+command -v bwrap >/dev/null || apt-get install -y bubblewrap
 for account in astra-ai astra-learning; do
   if ! id "$account" &>/dev/null; then
     useradd --system --user-group --home-dir "/var/lib/$account" --shell /usr/sbin/nologin "$account"
@@ -55,6 +57,21 @@ py="$dest/venv/bin/python"
 "$py" -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu126
 "$py" -m pip install -r learning/requirements-gpu.txt
 "$py" -m playwright install-deps chromium
+
+# Herramientas que ven las pruebas dentro del sandbox: solo lectura para el servicio.
+sandbox=$dest/sandbox
+"$py_base" -m venv --clear "$sandbox/venv"
+"$sandbox/venv/bin/python" -m pip install -r learning/requirements-sandbox.txt
+install -d -m 0755 "$sandbox/node"
+install -m 0644 learning/sandbox-node/package.json learning/sandbox-node/package-lock.json "$sandbox/node/"
+(cd "$sandbox/node" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel error)
+chmod -R a+rX,go-w "$sandbox"
+
+# Embeddings de la base de conocimiento.
+embed_model=nomic-embed-text
+if ! ollama pull "$embed_model" >/dev/null; then
+  echo "Aviso: no se pudo descargar $embed_model; la búsqueda usará solo palabras clave." >&2
+fi
 runuser -u astra-learning -- env HOME="$data" "$py" -m playwright install --only-shell chromium
 
 # Ubuntu 23.10+ bloquea los user namespaces sin privilegios con AppArmor y
@@ -109,11 +126,14 @@ if not config.exists():
 ASTRA_AUTO_TRAIN=1
 ASTRA_MIN_TRAIN=12
 ASTRA_MIN_EVAL=3
-ASTRA_TRAIN_TOKENS=1536
+ASTRA_TRAIN_TOKENS=3072
 CUDA_VISIBLE_DEVICES=0
 ASTRA_OLLAMA_MODEL=qwen3-coder:30b
 ASTRA_ALLOW_CLAUDE_TRAINING=0
 """)
+# 1536 era el valor inicial anterior: los ejemplos de código con razonamiento y pruebas necesitan más.
+if setting(config, "ASTRA_TRAIN_TOKENS") == "1536":
+    config.write_text(re.sub(r"^ASTRA_TRAIN_TOKENS=1536$", "ASTRA_TRAIN_TOKENS=3072", config.read_text(), flags=re.M))
 for path in (server, config):
     path.chmod(0o600)
     if not setting(path, "ASTRA_LEARNING_TOKEN"):
@@ -128,6 +148,18 @@ install -m 0644 learning/web/* "$app/learning/web/"
 install -m 0644 package.json "$app/"
 cp -R "$build/dist" "$build/node_modules" "$app/"
 install -m 0644 learning/*.py "$dest/learning/"
+# Comprobar que el sandbox funciona con la cuenta del servicio antes de arrancarlo.
+runuser -u astra-learning -- env HOME="$data" PYTHONPATH="$dest" "$py" - <<'PY'
+from learning import sandbox
+result = sandbox.run_tests("pytest", [("m.py", "def f():\n    return 2\n")],
+                           [("test_m.py", "from m import f\n\ndef test_f():\n    assert f() == 2\n")])
+assert result["passed"] == 1, result
+result = sandbox.run_tests("node", [("m.mjs", "export const f = () => 2;\n")],
+                           [("m.test.mjs", "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
+                             "import { f } from './m.mjs';\ntest('f', () => assert.equal(f(), 2));\n")])
+assert result["passed"] == 1, result
+print("Sandbox de pruebas: OK")
+PY
 install -m 0644 systemd/astra-{ai,learning}.service /etc/systemd/system/
 dropin=/etc/systemd/system/astra-learning.service.d/almacenamiento.conf
 if [[ -n $hf_home || $py_base == /* ]]; then

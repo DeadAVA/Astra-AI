@@ -2,6 +2,34 @@
 
 La pantalla **Aprendizaje** del servidor de Astra (`/aprendizaje`) sirve para preparar ejemplos HTML, revisarlos en dos tamaños de pantalla y entrenar adaptadores locales (QLoRA) con evaluación y reversión. Se entra con la misma clave de Astra que crea `astra usuario crear`.
 
+## Temas: diseño, backend y bases de datos
+
+Cada ejemplo pertenece a un tema:
+
+| Tema | Respuesta | Cómo se valida |
+| --- | --- | --- |
+| Diseño web (HTML) | Documento HTML estático | Chromium sin red: capturas a 1440 y 390 px |
+| Backend Python | `<razonamiento>`, `<archivo ruta>` y `<prueba ruta>` (pytest) | Pruebas en un sandbox sin red. Disponibles: FastAPI, Pydantic, httpx, Flask, SQLAlchemy |
+| Backend Node.js | Igual, con `*.test.mjs` (node:test) | Sandbox con Express, supertest, zod y node:sqlite |
+| Bases de datos (SQL) | Archivos `.sql` y pruebas pytest con sqlite3 | Sandbox: las pruebas cargan los `.sql` y comprueban resultados |
+
+El razonamiento forma parte de lo que aprende el adaptador: primero analiza requisitos, casos borde y decisiones, y después escribe el código y sus pruebas. Un ejemplo solo llega a **Por revisar** si sus pruebas pasan. El sandbox (bubblewrap) no tiene red ni ve la carpeta de datos ni las personales, y limita tiempo (120 s), procesos y memoria.
+
+Al generar en local, Astra busca en **Conocimiento** la documentación relacionada con el encargo y la incluye en el prompt del generador (`qwen3-coder:30b`), para que los ejemplos sigan la documentación oficial.
+
+Tras entrenar, el candidato resuelve una tarea reservada de cada tema (máximo tres): en código se ejecutan las pruebas aprobadas de la referencia (o las del candidato si nombró distinto sus archivos); en HTML se valida y se compara visualmente.
+
+## Conocimiento (RAG)
+
+La sección **Conocimiento** de `/aprendizaje` administra lo que Astra consulta:
+
+- **Documentación oficial**: Django, FastAPI, Flask, SQLAlchemy, Pydantic, Express, Node.js, React, Next.js, TypeScript, Prisma y PostgreSQL. Se clona solo la carpeta de documentación del repositorio oficial.
+- **Repositorios git** por URL https (con carpeta opcional). Para repositorios privados de GitHub define `ASTRA_GITHUB_TOKEN` (token de solo lectura) en `/etc/astra-learning.env`.
+- **Sitios web**: hasta 300 páginas del mismo sitio dentro de la ruta indicada. Solo direcciones públicas.
+- **Notas** escritas por una persona, o guardadas por el asistente con `guardar_conocimiento` (con tu aprobación).
+
+Cada fragmento se indexa con FTS5 (BM25, para nombres exactos de funciones y errores) y con embeddings de `nomic-embed-text` en Ollama; la búsqueda combina ambos. El asistente consulta la base con `buscar_conocimiento` y busca en el proyecto abierto con `buscar_codigo`. **Lo que guarda Claude queda marcado como «Aportado por Claude»: se consulta, pero nunca entra en la generación de datos de entrenamiento.**
+
 ## Cómo encaja
 
 - `astra servidor` (Node, puerto 7860) sirve el asistente, la página `/aprendizaje` y el inicio de sesión. Solo pueden entrar los usuarios listados en `ASTRA_LEARNING_USERS`.
@@ -45,7 +73,7 @@ En el equipo que ejecuta el agente o `astra servidor` (el mismo host que el trab
 ```json
 {
   "ollamaUrl": "http://127.0.0.1:7861",
-  "model": "astra-html:latest",
+  "model": "astra-local:latest",
   "numCtx": 8192
 }
 ```
@@ -59,7 +87,7 @@ Edita `/etc/astra-learning.env` con `sudoedit` y aplica los cambios con `sudo sy
 | Variable | Valor inicial del instalador | Efecto |
 | --- | --- | --- |
 | `CUDA_VISIBLE_DEVICES` | `0` | Una GPU para el entrenamiento e inferencia. Usa `1` para la segunda tarjeta. |
-| `ASTRA_TRAIN_TOKENS` | `1536` | De 256 a 2048 tokens incluyendo instrucción, plantilla y respuesta. Un ejemplo demasiado largo detiene el lote e indica su ID para corregirlo. |
+| `ASTRA_TRAIN_TOKENS` | `3072` | De 256 a 4096 tokens incluyendo instrucción, plantilla y respuesta. Los ejemplos de código con razonamiento y pruebas suelen necesitar 2000-3000. Un ejemplo demasiado largo detiene el lote e indica su ID para corregirlo. |
 | `ASTRA_MIN_TRAIN` y `ASTRA_MIN_EVAL` | `12` y `3` | Mínimos para el primer lote. |
 | `ASTRA_AUTO_TRAIN` | `1` | Con `0` sólo se entrena desde el botón. Sin instalador el valor predeterminado es `0`. |
 | `ASTRA_OLLAMA_MODEL` | `qwen3-coder:30b` | Modelo local que propone ejemplos. |

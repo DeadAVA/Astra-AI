@@ -27,6 +27,7 @@ class Workflow(unittest.TestCase):
         self.validate = self.enterContext(patch.object(examples, "validate", return_value={"images": 0}))
         self.train = self.enterContext(patch.object(trainer, "train", side_effect=self.fit))
         self.generate = self.enterContext(patch.object(trainer, "generate", return_value="html"))
+        self.enterContext(patch.object(examples, "unload_ollama"))
         self.loss = 0.5
 
     def fit(self, rows, test, output, active, report):

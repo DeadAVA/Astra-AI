@@ -82,7 +82,7 @@ O sin tocar la configuración: `astra --servidor https://ia.astra.us.kg --clave 
 
 ### Aprendizaje (diseños HTML y QLoRA)
 
-El servidor también ofrece la pantalla `/aprendizaje` para revisar diseños HTML en escritorio y móvil y entrenar adaptadores locales con evaluación y reversión. Se entra con la clave de Astra; solo pueden los usuarios de `ASTRA_LEARNING_USERS`. Necesita el trabajador de Python de [learning/](learning/README.md), que se instala con `sudo bash install-learning.sh <usuario>` en un servidor Linux con GPU NVIDIA.
+El servidor también ofrece la pantalla `/aprendizaje` para preparar ejemplos de diseño HTML, backend (Python y Node.js) y bases de datos (SQL) con razonamiento y pruebas que se ejecutan en un sandbox, administrar una base de conocimiento (documentación oficial, tus repositorios y notas) que Astra consulta con `buscar_conocimiento`, y entrenar adaptadores locales con evaluación y reversión. Se entra con la clave de Astra; solo pueden los usuarios de `ASTRA_LEARNING_USERS`. Necesita el trabajador de Python de [learning/](learning/README.md), que se instala con `sudo bash install-learning.sh <usuario>` en un servidor Linux con GPU NVIDIA.
 
 ## Skills
 

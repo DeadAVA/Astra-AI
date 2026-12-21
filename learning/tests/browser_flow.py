@@ -117,6 +117,7 @@ def run(temp, capture=None):
             expect(page.locator("#empty")).to_be_visible()
             assert ctx.request.get(url + "/api/learning").status == 200
             page.locator("#add").click()
+            page.locator("#domain").select_option("html")
             page.locator("#batch").check()
             page.locator("#ideas").click()
             assert len(page.locator("#prompt").input_value().splitlines()) == 12

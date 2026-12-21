@@ -1,0 +1,8 @@
+# Paquetes disponibles dentro del sandbox de pruebas (sin red). Los ejemplos de Python solo pueden usar estos.
+pytest==9.2.0
+pytest-timeout==2.4.0
+fastapi==0.168.3
+httpx==0.29.0
+Flask==3.1.3
+SQLAlchemy==2.1.10
+pydantic==2.14.4

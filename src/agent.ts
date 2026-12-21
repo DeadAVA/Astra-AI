@@ -8,7 +8,8 @@ import { isClaudeModel } from './claude.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { buildSystemPrompt } from './prompt.js';
 import { type Skill, globalSkillsDir, loadSkills, saveSkill, skillFile } from './skills.js';
-import { READ_ONLY_TOOLS, TOOLS, WORKSPACE_TOOLS, toSchema } from './tools/index.js';
+import { KNOWLEDGE_TOOLS, READ_ONLY_TOOLS, TOOLS, WORKSPACE_TOOLS, toSchema } from './tools/index.js';
+import { knowledgeAvailable, saveKnowledge, searchKnowledge } from './knowledge.js';
 import type { Args, Tool } from './tools/types.js';
 import type { Workspace } from './workspace.js';
 
@@ -60,7 +61,9 @@ export class Agent {
   private summarizedUpTo = 0;
   /** Contenido de la raíz al empezar la conversación (fijo, para no romper la caché de Ollama). */
   private entriesSnapshot: string | null = null;
-  private tools = new Map<string, Tool>(TOOLS.map((tool) => [tool.name, tool]));
+  private tools = new Map<string, Tool>(
+    TOOLS.filter((tool) => knowledgeAvailable() || !KNOWLEDGE_TOOLS.includes(tool.name)).map((tool) => [tool.name, tool]),
+  );
 
   constructor(private deps: AgentDeps) {
     this.think = deps.config.think;
@@ -167,6 +170,7 @@ export class Agent {
         workspace: { ...workspace, entries: this.entriesSnapshot },
         user,
         withTools: this.supportsTools,
+        knowledge: this.tools.has('buscar_conocimiento'),
         memories: store.memories(user, workspace.projectKey),
         skills: this.skills(),
         effortInstruction: EFFORT_SETTINGS[this.effort].instruction,
@@ -430,6 +434,13 @@ export class Agent {
         },
         setTodos: (items) => ui.todos?.(items),
         explore: (task) => this.explore(task, signal),
+        knowledge: knowledgeAvailable()
+          ? {
+              search: (query, k, s) => searchKnowledge(query, k, s),
+              // Lo que guarda Claude queda marcado: se consulta, pero nunca se usa para entrenar.
+              save: (title, text, s) => saveKnowledge(title, text, isClaudeModel(this.model) ? 'claude' : 'local', s),
+            }
+          : undefined,
       });
     }
     ui.toolEnd(result.output, result.isError);
