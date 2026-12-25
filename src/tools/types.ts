@@ -1,5 +1,6 @@
 import type { ApprovalRequest, TodoItem } from '../events.js';
 import type { Skill } from '../skills.js';
+import type { KnowledgeResult } from '../knowledge.js';
 
 export type { ApprovalKind, ApprovalRequest } from '../events.js';
 
@@ -33,6 +34,11 @@ export interface ToolContext {
   /** Ruta y contenido actual de una skill global (null si no existe). */
   skillPath?(name: string): { path: string; before: string | null };
   saveSkill?(name: string, content: string): void;
+  /** Base de conocimiento del servidor (RAG); solo donde corre el agente y existe el servicio. */
+  knowledge?: {
+    search(query: string, k: number, signal: AbortSignal): Promise<KnowledgeResult[]>;
+    save(title: string, text: string, signal: AbortSignal): Promise<string>;
+  };
 }
 
 export interface Tool {

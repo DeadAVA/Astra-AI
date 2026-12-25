@@ -40,7 +40,7 @@
           </g>
         </svg>
         <h1 id="signInTitle">Accede a Aprendizaje</h1>
-        <p class="hint">Usa tu clave de Astra para revisar diseños y administrar el entrenamiento local.</p>
+        <p class="hint">Usa tu clave de Astra para revisar ejemplos, administrar el conocimiento y el entrenamiento local.</p>
         <label for="key">Clave de Astra</label>
         <input id="key" type="password" placeholder="astra_…" required autocomplete="off" spellcheck="false">
         <p id="loginError" role="alert" class="problem" hidden></p>
@@ -50,9 +50,9 @@
     <div id="dashboard" hidden>
       <section class="hero">
         <div class="hero-text">
-          <span class="eyebrow">Diseño web</span>
+          <span class="eyebrow">Diseño, backend y bases de datos</span>
           <h1 class="hero-title">Aprendizaje <span class="accent">local</span></h1>
-          <p class="hero-sub">Revisa los diseños en escritorio y móvil. Solo los ejemplos aprobados se usan para entrenar o evaluar el modelo.</p>
+          <p class="hero-sub">Cada ejemplo de código razona su solución y se comprueba ejecutando sus pruebas en un sandbox; los diseños se revisan en escritorio y móvil. Solo los ejemplos aprobados entrenan o evalúan el modelo.</p>
         </div>
         <div class="hero-actions actions">
           <button class="btn btn--ghost" id="refresh">
@@ -99,8 +99,8 @@
                 <rect x="38" y="89" width="70" height="3" rx="1.5" opacity=".35"/><rect x="133" y="97" width="31" height="3" rx="1.5" opacity=".35"/>
               </g>
             </svg>
-            <h3 class="card-title">Agrega tu primer diseño</h3>
-            <p class="hint">Pega una página HTML o describe lo que quieres generar. Aquí verás las capturas para revisarlas.</p>
+            <h3 class="card-title">Agrega tu primer ejemplo</h3>
+            <p class="hint">Describe un encargo de backend, base de datos o diseño y Astra lo genera en local con su razonamiento y sus pruebas.</p>
           </div>
           <p class="card hint" id="noMatches" hidden>No hay ejemplos con este estado.</p>
           <button id="more" class="btn btn--ghost" hidden>Ver más ejemplos</button>
@@ -133,6 +133,38 @@
           </section>
         </aside>
       </div>
+
+      <section id="knowledge" class="card knowledge" aria-labelledby="knowledgeTitle" hidden>
+        <div class="row">
+          <div>
+            <h2 class="card-title" id="knowledgeTitle">Conocimiento <span class="hint" id="knowledgeCount"></span></h2>
+            <p class="hint">Documentación, repositorios y notas que Astra consulta al responder (RAG) y que guían la generación de ejemplos. Lo aportado por Claude se consulta, pero nunca se usa para entrenar.</p>
+          </div>
+        </div>
+        <form id="sourceForm" class="source-form">
+          <label>Agregar
+            <select id="sourceKind">
+              <option value="preset">Documentación oficial</option>
+              <option value="git">Repositorio git</option>
+              <option value="web">Sitio web</option>
+              <option value="note">Nota</option>
+            </select>
+          </label>
+          <label data-kind="preset">Documentación<select id="preset"></select></label>
+          <label data-kind="git web" hidden>URL<input id="sourceUrl" type="url" placeholder="https://github.com/usuario/repo.git" spellcheck="false"></label>
+          <label data-kind="git" hidden>Carpeta (opcional)<input id="sourcePath" placeholder="docs" spellcheck="false"></label>
+          <label data-kind="git web note" hidden>Nombre<input id="sourceName" maxlength="160" placeholder="Mi proyecto"></label>
+          <label data-kind="note" hidden class="wide">Contenido<textarea id="noteText" rows="4" maxlength="20000" placeholder="Explica un patrón, una convención o la solución a un problema."></textarea></label>
+          <p class="hint wide" id="sourceHint"></p>
+          <button class="btn btn--primary" id="addSource" type="submit">Agregar</button>
+        </form>
+        <div id="sources" class="sources"></div>
+        <form id="searchForm" class="search-form">
+          <label class="wide">Probar búsqueda<input id="searchQuery" placeholder="¿Cómo se definen dependencias en FastAPI?" maxlength="300"></label>
+          <button class="btn btn--ghost" type="submit">Buscar</button>
+        </form>
+        <div id="searchResults" class="search-results"></div>
+      </section>
     </div>
   </main>
   <div id="_toasts" role="status" aria-live="polite"></div>
@@ -144,17 +176,18 @@
       <button type="button" class="icon-btn" data-close aria-label="Cerrar">×</button>
     </header>
     <div class="fields">
-      <label>Origen del diseño<select id="provider"></select></label>
+      <label>Tema<select id="domain"></select></label>
+      <label>Origen<select id="provider"></select></label>
       <label id="batchOption"><span><input id="batch" type="checkbox"> Generar un lote de ejemplos</span></label>
       <label>Instrucción
         <textarea id="prompt" rows="4" maxlength="2000" required placeholder="Rediseña el pie de una tienda de muebles con una ilustración, títulos cortos y un botón para ir a la sección de contacto."></textarea>
       </label>
       <p id="batchHint" class="hint" hidden>Escribe una instrucción por línea. Se generará un diseño por instrucción, hasta 20.</p>
       <button type="button" class="btn btn--ghost" id="ideas" hidden></button>
-      <label id="manual">Código HTML
+      <label id="manual"><span id="manualLabel">Código HTML</span>
         <textarea id="answer" class="mono" rows="7" maxlength="65536" spellcheck="false" placeholder="<!doctype html>…"></textarea>
       </label>
-      <p class="hint">Usa un documento HTML breve con título, meta viewport y CSS integrado. Solo enlaces internos. Evita scripts, formularios y recursos externos.</p>
+      <p class="hint" id="formatHint"></p>
       <label>Uso del ejemplo
         <select id="split" aria-describedby="splitHint">
           <option value="train">Entrenamiento</option>
@@ -183,11 +216,7 @@
   <div class="review-body">
     <p id="brief"></p>
     <p class="hint" id="summary"></p>
-    <div class="switch" role="group" aria-label="Vista del diseño">
-      <button data-view="desktop">Escritorio</button>
-      <button data-view="mobile">Móvil</button>
-      <button data-view="code">HTML</button>
-    </div>
+    <div class="switch" role="group" aria-label="Vista del ejemplo" id="views"></div>
     <div class="preview" tabindex="0" role="region" aria-label="Vista previa">
       <img id="shot" alt="">
       <pre class="mono" id="source" hidden></pre>

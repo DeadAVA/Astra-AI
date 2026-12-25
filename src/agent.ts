@@ -8,7 +8,8 @@ import { isClaudeModel } from './claude.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { buildSystemPrompt } from './prompt.js';
 import { type Skill, globalSkillsDir, loadSkills, saveSkill, skillFile } from './skills.js';
-import { READ_ONLY_TOOLS, TOOLS, WORKSPACE_TOOLS, toSchema } from './tools/index.js';
+import { KNOWLEDGE_TOOLS, READ_ONLY_TOOLS, TOOLS, WORKSPACE_TOOLS, toSchema } from './tools/index.js';
+import { knowledgeAvailable, saveKnowledge, searchKnowledge } from './knowledge.js';
 import type { Args, Tool } from './tools/types.js';
 import type { Workspace } from './workspace.js';
 
@@ -60,7 +61,9 @@ export class Agent {
   private summarizedUpTo = 0;
   /** Contenido de la raíz al empezar la conversación (fijo, para no romper la caché de Ollama). */
   private entriesSnapshot: string | null = null;
-  private tools = new Map<string, Tool>(TOOLS.map((tool) => [tool.name, tool]));
+  private tools = new Map<string, Tool>(
+    TOOLS.filter((tool) => knowledgeAvailable() || !KNOWLEDGE_TOOLS.includes(tool.name)).map((tool) => [tool.name, tool]),
+  );
 
   constructor(private deps: AgentDeps) {
     this.think = deps.config.think;
@@ -167,6 +170,7 @@ export class Agent {
         workspace: { ...workspace, entries: this.entriesSnapshot },
         user,
         withTools: this.supportsTools,
+        knowledge: this.tools.has('buscar_conocimiento'),
         memories: store.memories(user, workspace.projectKey),
         skills: this.skills(),
         effortInstruction: EFFORT_SETTINGS[this.effort].instruction,
@@ -192,6 +196,7 @@ export class Agent {
       }
       const messages = await this.fitContext(system, tools, signal);
       ui.waiting();
+      const textFilter = new ToolCallTextFilter((t) => ui.text(t));
       const result = await ollama
         .chat({
           model: this.model,
@@ -203,10 +208,13 @@ export class Agent {
           effort: this.effort,
           keepAlive: config.keepAlive,
           signal,
-          onText: (t) => ui.text(t),
+          onText: (t) => textFilter.push(t),
           onThinking: (t) => ui.thinking(t),
         })
-        .finally(() => ui.endStream());
+        .finally(() => {
+          textFilter.flush();
+          ui.endStream();
+        });
 
       // Algunos modelos (qwen3-coder) a veces escriben la llamada como texto: se rescata y se ejecuta igual.
       if (result.toolCalls.length === 0 && tools) {
@@ -430,6 +438,13 @@ export class Agent {
         },
         setTodos: (items) => ui.todos?.(items),
         explore: (task) => this.explore(task, signal),
+        knowledge: knowledgeAvailable()
+          ? {
+              search: (query, k, s) => searchKnowledge(query, k, s),
+              // Lo que guarda Claude queda marcado: se consulta, pero nunca se usa para entrenar.
+              save: (title, text, s) => saveKnowledge(title, text, isClaudeModel(this.model) ? 'claude' : 'local', s),
+            }
+          : undefined,
       });
     }
     ui.toolEnd(result.output, result.isError);
@@ -586,6 +601,49 @@ export class Agent {
     }
     if (turnCost > 0) parts.push(`≈ $${turnCost < 0.01 ? turnCost.toFixed(4) : turnCost.toFixed(3)}`);
     this.deps.ui.notice('info', `  ${parts.join(' · ')}`);
+  }
+}
+
+/**
+ * Deja de mostrar el texto en cuanto empieza una llamada escrita como texto (<function=…> o <tool_call>):
+ * se ejecuta igual (parseTextToolCalls), pero no se enseña el marcado crudo. Retiene el final de cada
+ * trozo que podría ser el comienzo de un marcador partido entre dos trozos.
+ */
+export class ToolCallTextFilter {
+  private static readonly MARKERS = ['<function=', '<tool_call>'];
+  private pending = '';
+  private hidden = false;
+
+  constructor(private readonly out: (text: string) => void) {}
+
+  push(text: string): void {
+    if (this.hidden) return;
+    const buffer = this.pending + text;
+    const at = Math.min(...ToolCallTextFilter.MARKERS.map((m) => buffer.indexOf(m)).map((i) => (i < 0 ? Infinity : i)));
+    if (at !== Infinity) {
+      this.hidden = true;
+      this.pending = '';
+      const before = buffer.slice(0, at).trimEnd();
+      if (before) this.out(before);
+      return;
+    }
+    let keep = 0;
+    for (const m of ToolCallTextFilter.MARKERS) {
+      for (let n = Math.min(m.length - 1, buffer.length); n > keep; n--) {
+        if (buffer.endsWith(m.slice(0, n))) {
+          keep = n;
+          break;
+        }
+      }
+    }
+    this.pending = buffer.slice(buffer.length - keep);
+    const shown = buffer.slice(0, buffer.length - keep);
+    if (shown) this.out(shown);
+  }
+
+  flush(): void {
+    if (!this.hidden && this.pending) this.out(this.pending);
+    this.pending = '';
   }
 }
 

@@ -96,6 +96,39 @@ def create_app(pipeline, token):
         finally:
             pipeline.gpu.release()
 
+    @app.get("/learning/knowledge")
+    def knowledge_status():
+        return pipeline.knowledge.status()
+
+    @app.post("/learning/knowledge/sources")
+    def knowledge_add():
+        return {"ok": True, "id": pipeline.knowledge.add_source(request.json)}, 202
+
+    @app.post("/learning/knowledge/sources/<key>/<action>")
+    def knowledge_source(key, action):
+        if not re.fullmatch("[a-f0-9]{16}", key) or action not in ("refresh", "delete"):
+            abort(404)
+        if action == "refresh":
+            pipeline.knowledge.refresh(key)
+        else:
+            pipeline.knowledge.remove(key)
+        return {"ok": True}
+
+    @app.post("/learning/knowledge/notes")
+    def knowledge_note():
+        body = request.json
+        origin = body.get("origin", "user")
+        return {"ok": True, "id": pipeline.knowledge.add_note(body.get("title"), body.get("text"), origin)}
+
+    @app.post("/learning/knowledge/search")
+    def knowledge_search():
+        body = request.json
+        k = body.get("k", 6)
+        if type(k) is not int:
+            raise InputError("Cantidad de resultados inválida.")
+        exclude = ("claude",) if body.get("excludeClaude") is True else ()
+        return {"results": pipeline.knowledge.search(body.get("query"), k, exclude)}
+
     @app.get("/api/version")
     @app.get("/api/tags")
     @app.post("/api/show")

@@ -9,14 +9,14 @@ export const IGNORED_DIRS = new Set([
   '.venv', 'venv', '__pycache__', '.mypy_cache', '.pytest_cache', 'target', '.idea', '.vs', '.gradle', 'obj',
 ]);
 
-const BINARY_EXTENSIONS = new Set([
+export const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.pdf', '.zip', '.gz', '.tar', '.7z', '.rar',
   '.exe', '.dll', '.so', '.dylib', '.bin', '.class', '.jar', '.pyc', '.woff', '.woff2', '.ttf', '.otf',
   '.mp3', '.mp4', '.wav', '.mov', '.avi', '.db', '.sqlite',
 ]);
 
 /** Archivos que solo meten ruido en las búsquedas. */
-const SKIPPED_IN_SEARCH = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb']);
+export const SKIPPED_IN_SEARCH = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb']);
 
 const MAX_FILE_BYTES = 2_000_000;
 
@@ -249,7 +249,7 @@ export const findFilesTool: Tool = {
   },
 };
 
-async function* walkFiles(start: string, root: string, signal: AbortSignal): AsyncGenerator<string> {
+export async function* walkFiles(start: string, root: string, signal: AbortSignal): AsyncGenerator<string> {
   const info = await stat(start).catch(() => null);
   if (!info) throw new ToolError(`No existe ${displayPath(root, start)}.`);
   if (info.isFile()) {

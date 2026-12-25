@@ -27,14 +27,39 @@ _SECRET = re.compile(
 )
 
 
-def check_text(text: str) -> None:
+# En ejemplos de código se aceptan credenciales que son evidentemente de prueba.
+_PLACEHOLDER = re.compile(r"test|prueba|fake|falso|ejemplo|example|dummy|mock|invalid|valid|secreto-de|xxx", re.I)
+
+
+_KNOWN_PREFIX = re.compile(r"-----BEGIN|\b(?:sk-|gh[pousr]_|github_pat_|astra_|xox[baprs]-|AKIA|ASIA|eyJ|AIza)")
+_WORDY = re.compile(r"(?:[A-Za-z]{1,14}|\d{1,6})(?:[-_.](?:[A-Za-z]{1,14}|\d{1,6}))*")
+
+
+def _fake_value(found):
+    """Valores de prueba en código: palabras y números cortos ("admin-token-456"), no cadenas aleatorias."""
+    if _KNOWN_PREFIX.search(found):
+        return False
+    if _PLACEHOLDER.search(found):
+        return True
+    value = re.split(r"[:=]|\s", found.strip())[-1].strip("'\"")
+    return bool(_WORDY.fullmatch(value))
+
+
+def check_text(text: str, allow_placeholders: bool = False) -> None:
     if not isinstance(text, str) or not text.strip():
         raise InputError("Falta texto para el ejemplo.")
     if "\x00" in text or re.search(r"[\ud800-\udfff]", text):
         raise InputError("El ejemplo contiene caracteres inválidos.")
     if "<|im_start|>" in text or "<|im_end|>" in text:
         raise InputError("Retira los delimitadores de conversación del modelo.")
-    if _SECRET.search(text):
+    for match in _SECRET.finditer(text):
+        found = match.group(0)
+        if allow_placeholders and _fake_value(found):
+            continue
+        # En código, "token = header.split(" es una expresión, no un secreto: solo cuentan los literales.
+        if (allow_placeholders and not found.startswith("://") and not re.search(r"['\"]", found)
+                and re.search(r"[:=]\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*[.(\[]", found)):
+            continue
         raise InputError("Posible credencial en el ejemplo. Retírala antes de continuar.")
 
 
@@ -66,12 +91,38 @@ def _post(url, payload, headers=None):
     raise InputError("No se obtuvo una respuesta válida del proveedor.")
 
 
-def generate(prompt: str, provider: str) -> str:
+def unload_ollama():
+    """Descarga de la GPU los modelos que Ollama tenga cargados (por ejemplo, el del chat de Astra).
+
+    Así el entrenamiento dispone de toda la memoria de la tarjeta.
+    """
+    url = os.getenv("ASTRA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    if not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}", url):
+        return
+    try:
+        request = Request(url + "/api/ps")
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=10) as response:
+            running = json.loads(response.read(1024 * 1024)).get("models") or []
+    except (OSError, HTTPException, ValueError):
+        return
+    for model in running:
+        name = model.get("name") if isinstance(model, dict) else None
+        if not isinstance(name, str):
+            continue
+        try:
+            _post(url + "/api/generate", {"model": name, "keep_alive": 0})
+        except InputError:
+            pass
+
+
+def generate(prompt: str, provider: str, system: str = SYSTEM, max_tokens: int = 1400,
+             num_ctx: int | None = None, html: bool = True, history: list | None = None) -> str:
+    """``history``: turnos previos (respuesta anterior y el error) para que el modelo corrija."""
     check_text(prompt)
     if provider not in ("ollama", "claude") or provider not in providers():
         raise InputError("Proveedor no habilitado para generar ejemplos.")
     model = providers()[provider]
-    messages = [{"role": "user", "content": prompt}]
+    messages = [{"role": "user", "content": prompt}, *(history or [])]
     if provider == "ollama":
         url = os.getenv("ASTRA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
         if not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}", url):
@@ -81,13 +132,14 @@ def generate(prompt: str, provider: str) -> str:
             raise InputError("Elige un modelo local de Ollama.")
         data = _post(url + "/api/chat", {
             "model": model, "stream": False, "keep_alive": 0,
-            "messages": [{"role": "system", "content": SYSTEM}, *messages],
-            "options": {"num_ctx": 8192, "num_predict": 1400},
+            "messages": [{"role": "system", "content": system}, *messages],
+            # El mismo contexto que el chat de Astra: si cambia, Ollama recarga todo el modelo.
+            "options": {"num_ctx": num_ctx or int(os.getenv("ASTRA_OLLAMA_NUM_CTX", "24576")), "num_predict": max_tokens},
         })
         answer = data["message"].get("content") if isinstance(data.get("message"), dict) else None
     else:
         data = _post("https://api.anthropic.com/v1/messages",
-                     {"model": model, "system": SYSTEM, "messages": messages, "max_tokens": 1600},
+                     {"model": model, "system": system, "messages": messages, "max_tokens": max_tokens + 200},
                      {"x-api-key": os.environ["ASTRA_ANTHROPIC_API_KEY"].strip(),
                       "anthropic-version": "2023-06-01"})
         blocks = data.get("content")
@@ -96,11 +148,11 @@ def generate(prompt: str, provider: str) -> str:
             if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
         )
     if not answer or not isinstance(answer, str):
-        raise InputError("El proveedor no entregó HTML.")
+        raise InputError("El proveedor no entregó una respuesta.")
     if data.get("done_reason") == "length" or data.get("stop_reason") == "max_tokens":
-        raise InputError("Respuesta truncada. Pide una sección más pequeña.")
-    check_text(answer)
-    return strip_fences(answer)
+        raise InputError("Respuesta truncada. Pide una tarea más pequeña.")
+    check_text(answer, allow_placeholders=not html)
+    return strip_fences(answer) if html else answer.strip()
 
 
 def strip_fences(answer):
